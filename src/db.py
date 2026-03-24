@@ -86,6 +86,23 @@ CREATE TABLE IF NOT EXISTS snapshots (
     oat_win_rate REAL NOT NULL DEFAULT 0,
     alpha REAL NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS pending_arb_legs (
+    arb_id TEXT PRIMARY KEY,
+    market_id TEXT NOT NULL,
+    filled_side TEXT NOT NULL,
+    filled_size REAL NOT NULL,
+    filled_price REAL NOT NULL,
+    pending_side TEXT NOT NULL,
+    pending_token_id TEXT NOT NULL,
+    pending_price REAL NOT NULL,
+    pending_size REAL NOT NULL,
+    neg_risk INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    retry_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -288,6 +305,54 @@ class Database:
         )
         rows = await cursor.fetchall()
         return [dict(r) for r in rows]
+
+    # --- Pending Arbitrage Legs (crash recovery) ---
+
+    async def insert_pending_arb_leg(self, *, arb_id: str, market_id: str,
+                                     filled_side: str, filled_size: float,
+                                     filled_price: float, pending_side: str,
+                                     pending_token_id: str, pending_price: float,
+                                     pending_size: float, neg_risk: bool) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        await self._db.execute(
+            """INSERT INTO pending_arb_legs
+               (arb_id, market_id, filled_side, filled_size, filled_price,
+                pending_side, pending_token_id, pending_price, pending_size,
+                neg_risk, status, retry_count, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)""",
+            (arb_id, market_id, filled_side, filled_size, filled_price,
+             pending_side, pending_token_id, pending_price, pending_size,
+             int(neg_risk), now, now),
+        )
+        await self._db.commit()
+
+    async def get_pending_arb_legs(self) -> list[dict]:
+        cursor = await self._db.execute(
+            "SELECT * FROM pending_arb_legs WHERE status = 'pending'"
+        )
+        rows = await cursor.fetchall()
+        return [dict(r) for r in rows]
+
+    async def update_pending_arb_leg(self, arb_id: str, status: str,
+                                     retry_count: int | None = None) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        if retry_count is not None:
+            await self._db.execute(
+                "UPDATE pending_arb_legs SET status=?, retry_count=?, updated_at=? WHERE arb_id=?",
+                (status, retry_count, now, arb_id),
+            )
+        else:
+            await self._db.execute(
+                "UPDATE pending_arb_legs SET status=?, updated_at=? WHERE arb_id=?",
+                (status, now, arb_id),
+            )
+        await self._db.commit()
+
+    async def delete_pending_arb_leg(self, arb_id: str) -> None:
+        await self._db.execute(
+            "DELETE FROM pending_arb_legs WHERE arb_id=?", (arb_id,)
+        )
+        await self._db.commit()
 
     # --- Aggregates for dashboard ---
 

@@ -92,10 +92,18 @@ async def main() -> None:
     if clob:
         await preflight(clob, config)
 
+    # Build executor early so we can run crash recovery before trading
     risk = RiskManager(config.risk, total_balance=1000.0)
     builder = OrderBuilder()
     executor = OrderExecutor(clob, builder, db, notifier)
     pos_mgr = PositionManager(db)
+
+    # Crash recovery: complete any interrupted arbitrage pairs
+    if clob:
+        recovered = await executor.recover_pending_legs()
+        if recovered:
+            logger.info("Recovered %d pending arbitrage leg(s)", recovered)
+            await notifier.important(f"Recovered {recovered} pending arbitrage leg(s) from crash")
 
     scanner = MarketScanner(config)
     stream = PriceStream(config)

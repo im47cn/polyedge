@@ -17,7 +17,7 @@ async def db(tmp_path):
 @pytest.mark.asyncio
 async def test_initialize_creates_tables(db):
     tables = await db.get_table_names()
-    expected = {"markets", "orders", "trades", "positions", "benchmark_trades", "snapshots"}
+    expected = {"markets", "orders", "trades", "positions", "benchmark_trades", "snapshots", "pending_arb_legs"}
     assert expected.issubset(set(tables))
 
 
